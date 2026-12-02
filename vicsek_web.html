@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vicsek model — interactive simulation</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --line: #2a2f3a; --text: #e6e8ee; --muted: #9aa3b2;
+    --accent: #7cc4ff; --warn: #ffb86b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  header { padding: 14px 20px 4px; }
+  header h1 { margin: 0; font-size: 18px; font-weight: 600; }
+  header p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+  main { display: grid; grid-template-columns: minmax(300px, 640px) 320px; gap: 16px; padding: 12px 20px 20px; }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+  canvas { display: block; width: 100%; height: auto; background: #0a0c10; border-radius: 6px; }
+  .row { display: grid; grid-template-columns: 70px 1fr 56px; align-items: center; gap: 8px; margin: 6px 0; }
+  .row label { color: var(--muted); }
+  .row output { text-align: right; font-variant-numeric: tabular-nums; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  .btns { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 4px; }
+  button { background: #222733; color: var(--text); border: 1px solid var(--line); border-radius: 6px;
+           padding: 6px 10px; cursor: pointer; font: inherit; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: #1d3a55; border-color: #2f6390; }
+  h2 { font-size: 13px; letter-spacing: .02em; color: var(--muted); margin: 14px 0 6px; font-weight: 600; }
+  h2:first-child { margin-top: 0; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; font-variant-numeric: tabular-nums; }
+  .stats div span { color: var(--muted); }
+  .note { color: var(--muted); font-size: 12px; margin-top: 8px; }
+  .chk { display: flex; align-items: center; gap: 6px; color: var(--muted); margin-top: 6px; }
+  .plot { margin-top: 10px; }
+  .plot .cap { color: var(--muted); font-size: 12px; margin: 0 0 4px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Vicsek model</h1>
+  <p>θ<sub>i</sub> ← arg Σ<sub>|x<sub>j</sub>−x<sub>i</sub>|&lt;r</sub> e<sup>iθ<sub>j</sub></sup> + ξ<sub>i</sub>, &nbsp; ξ ∈ [−η/2, η/2], &nbsp; x<sub>i</sub> ← x<sub>i</sub> + v<sub>0</sub>(cos θ<sub>i</sub>, sin θ<sub>i</sub>) &nbsp;·&nbsp; colour = direction of motion</p>
+</header>
+<main>
+  <section class="panel">
+    <canvas id="world" width="900" height="900"></canvas>
+    <div class="plot">
+      <p class="cap">Order parameter φ(t) (blue) and moving average over 50 steps (orange)</p>
+      <canvas id="trace" width="900" height="260"></canvas>
+    </div>
+  </section>
+  <aside class="panel">
+    <h2>Parameters</h2>
+    <div class="row"><label for="eta">η</label><input id="eta" type="range" min="0" max="6.2832" step="0.01" value="2"><output id="eta_o"></output></div>
+    <div class="row"><label for="rho">ρ</label><input id="rho" type="range" min="0.1" max="8" step="0.05" value="4"><output id="rho_o"></output></div>
+    <div class="row"><label for="N">N</label><input id="N" type="range" min="100" max="10000" step="100" value="1000"><output id="N_o"></output></div>
+    <div class="row"><label for="r">r</label><input id="r" type="range" min="0.2" max="3" step="0.05" value="1"><output id="r_o"></output></div>
+    <div class="row"><label for="v0">v₀</label><input id="v0" type="range" min="0.01" max="1" step="0.01" value="0.03"><output id="v0_o"></output></div>
+    <div class="row"><label for="spf">steps/frame</label><input id="spf" type="range" min="1" max="20" step="1" value="3"><output id="spf_o"></output></div>
+    <p class="note">η, r and v₀ take effect immediately. ρ and N rebuild the system (L = √(N/ρ)).</p>
+    <div class="btns">
+      <button id="pause" class="primary">Pause</button>
+      <button id="reset">Reset (disordered)</button>
+      <button id="resetOrd">Reset (ordered)</button>
+    </div>
+    <label class="chk"><input type="checkbox" id="trails"> trails</label>
+    <label class="chk"><input type="checkbox" id="dots"> dots only (faster)</label>
+
+    <h2>Preset</h2>
+    <div class="btns">
+      <button data-preset="vicsek">Vicsek 1995</button>
+      <button data-preset="bands">Bands (Chaté)</button>
+      <button data-preset="disorder">Disordered</button>
+      <button data-preset="order">Ordered</button>
+    </div>
+
+    <h2>Observables</h2>
+    <div class="stats">
+      <div><span>φ</span> <b id="phi">–</b></div>
+      <div><span>⟨φ⟩</span> <b id="phim">–</b></div>
+      <div><span>χ = L²·var φ</span> <b id="chi">–</b></div>
+      <div><span>G (Binder)</span> <b id="G">–</b></div>
+      <div><span>L</span> <b id="Lval">–</b></div>
+      <div><span>step</span> <b id="tval">–</b></div>
+    </div>
+    <p class="note">Averages over all steps since the last parameter change (reset whenever a parameter changes).</p>
+
+  </aside>
+</main>
+
+<script>
+// SIM-START
+function makeRng(seed) { // mulberry32
+  let a = seed >>> 0;
+  return function () {
+    a |= 0; a = (a + 0x6D2B79F5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+class VicsekSim {
+  constructor({ N = 1000, rho = 4, eta = 2, r = 1, v0 = 0.03, ordered = false, seed = 1 } = {}) {
+    this.rand = makeRng(seed);
+    this.N = N; this.rho = rho; this.L = Math.sqrt(N / rho);
+    this.eta = eta; this.r = r; this.v0 = v0; this.t = 0;
+    this.x = new Float64Array(N); this.y = new Float64Array(N); this.th = new Float64Array(N);
+    this.nth = new Float64Array(N); this.cs = new Float64Array(N); this.sn = new Float64Array(N);
+    for (let i = 0; i < N; i++) {
+      this.x[i] = this.rand() * this.L; this.y[i] = this.rand() * this.L;
+      this.th[i] = ordered ? 0 : (this.rand() * 2 - 1) * Math.PI;
+    }
+    this.next = new Int32Array(N);
+  }
+  buildCells() {
+    const nc = Math.max(1, Math.floor(this.L / this.r));
+    if (nc !== this.nc) { this.nc = nc; this.head = new Int32Array(nc * nc); }
+    this.cellSize = this.L / nc;
+    this.head.fill(-1);
+    for (let i = 0; i < this.N; i++) {
+      let cx = Math.floor(this.x[i] / this.cellSize), cy = Math.floor(this.y[i] / this.cellSize);
+      if (cx >= nc) cx = nc - 1; if (cy >= nc) cy = nc - 1;
+      const c = cy * nc + cx;
+      this.next[i] = this.head[c]; this.head[c] = i;
+    }
+  }
+  step() {
+    const N = this.N, L = this.L, half = L / 2, r2 = this.r * this.r;
+    const x = this.x, y = this.y, th = this.th, cs = this.cs, sn = this.sn;
+    for (let i = 0; i < N; i++) { cs[i] = Math.cos(th[i]); sn[i] = Math.sin(th[i]); }
+    this.buildCells();
+    const nc = this.nc, head = this.head, next = this.next;
+    // with fewer than 3 cells per side the neighbouring cells would repeat: visit distinct cells only
+    const offs = nc >= 3 ? [-1, 0, 1] : (nc === 2 ? [0, 1] : [0]);
+    for (let i = 0; i < N; i++) {
+      let C = 0, S = 0; // includes the particle itself (distance 0)
+      const cx = Math.min(nc - 1, Math.floor(x[i] / this.cellSize));
+      const cy = Math.min(nc - 1, Math.floor(y[i] / this.cellSize));
+      for (const oy of offs) for (const ox of offs) {
+        const c = ((cy + oy + nc) % nc) * nc + ((cx + ox + nc) % nc);
+        for (let j = head[c]; j !== -1; j = next[j]) {
+          let dx = x[j] - x[i], dy = y[j] - y[i];
+          if (dx > half) dx -= L; else if (dx < -half) dx += L;
+          if (dy > half) dy -= L; else if (dy < -half) dy += L;
+          if (dx * dx + dy * dy < r2) { C += cs[j]; S += sn[j]; }
+        }
+      }
+      this.nth[i] = Math.atan2(S, C) + (this.rand() - 0.5) * this.eta;
+    }
+    const v = this.v0;
+    for (let i = 0; i < N; i++) {
+      th[i] = this.nth[i];
+      x[i] += v * Math.cos(th[i]); y[i] += v * Math.sin(th[i]);
+      x[i] -= L * Math.floor(x[i] / L); y[i] -= L * Math.floor(y[i] / L);
+      if (x[i] >= L) x[i] = 0; if (y[i] >= L) y[i] = 0;
+    }
+    this.t++;
+  }
+  phi() {
+    let C = 0, S = 0;
+    for (let i = 0; i < this.N; i++) { C += Math.cos(this.th[i]); S += Math.sin(this.th[i]); }
+    return Math.hypot(C, S) / this.N;
+  }
+}
+
+class Moments { // accumulator for <phi>, <phi^2>, <phi^4>
+  constructor() { this.reset(); }
+  reset() { this.n = 0; this.s1 = 0; this.s2 = 0; this.s4 = 0; }
+  add(p) { this.n++; this.s1 += p; const p2 = p * p; this.s2 += p2; this.s4 += p2 * p2; }
+  get mean() { return this.s1 / this.n; }
+  chi(L) { const m = this.mean; return L * L * (this.s2 / this.n - m * m); }
+  get G() { const m2 = this.s2 / this.n; return 1 - (this.s4 / this.n) / (3 * m2 * m2); }
+}
+// SIM-END
+
+const $ = id => document.getElementById(id);
+const world = $("world"), wctx = world.getContext("2d");
+const trace = $("trace"), tctx = trace.getContext("2d");
+
+const P = { eta: 2, rho: 4, N: 1000, r: 1, v0: 0.03, spf: 3 };
+const fmt = { eta: 2, rho: 2, N: 0, r: 2, v0: 2, spf: 0 };
+let sim, running = true, mom = new Moments(), hist = [], seed = 1;
+
+function newSim(ordered = false) {
+  sim = new VicsekSim({ N: P.N, rho: P.rho, eta: P.eta, r: P.r, v0: P.v0, ordered, seed: seed++ });
+  mom.reset(); hist = [];
+}
+
+function bindSlider(key, recreate) {
+  const el = $(key), out = $(key + "_o");
+  const show = () => out.textContent = (+el.value).toFixed(fmt[key]);
+  el.value = P[key]; show();
+  el.addEventListener("input", () => {
+    P[key] = +el.value; show();
+    if (recreate) newSim();
+    else if (sim && key in sim) { sim[key] = P[key]; mom.reset(); }
+  });
+}
+function setSlider(key, val) { P[key] = val; $(key).value = val; $(key + "_o").textContent = (+val).toFixed(fmt[key]); }
+
+["eta", "r", "v0"].forEach(k => bindSlider(k, false));
+["rho", "N"].forEach(k => bindSlider(k, true));
+bindSlider("spf", false);
+
+$("pause").onclick = () => { running = !running; $("pause").textContent = running ? "Pause" : "Resume"; };
+$("reset").onclick = () => newSim(false);
+$("resetOrd").onclick = () => newSim(true);
+
+const PRESETS = {
+  vicsek:   { eta: 2.0, rho: 4, N: 1600, r: 1, v0: 0.03, spf: 5 },
+  bands:    { eta: 0.34 * 2 * Math.PI, rho: 1, N: 6400, r: 1, v0: 0.5, spf: 2, ordered: true },
+  disorder: { eta: 5.0, rho: 2, N: 2000, r: 1, v0: 0.5, spf: 2 },
+  order:    { eta: 0.6, rho: 2, N: 2000, r: 1, v0: 0.5, spf: 2 },
+};
+document.querySelectorAll("[data-preset]").forEach(b => b.onclick = () => {
+  const p = PRESETS[b.dataset.preset];
+  for (const k of ["eta", "rho", "N", "r", "v0", "spf"]) setSlider(k, p[k]);
+  newSim(!!p.ordered);
+});
+
+// ---- drawing ----
+function drawWorld() {
+  const W = world.width, s = W / sim.L;
+  if ($("trails").checked) { wctx.fillStyle = "rgba(10,12,16,0.18)"; wctx.fillRect(0, 0, W, W); }
+  else { wctx.fillStyle = "#0a0c10"; wctx.fillRect(0, 0, W, W); }
+  const dots = $("dots").checked;
+  const len = Math.max(3, Math.min(10, 0.6 * s)), sz = Math.max(1.5, Math.min(3, 0.25 * s));
+  const BUCKETS = 36;
+  for (let b = 0; b < BUCKETS; b++) {
+    wctx.strokeStyle = wctx.fillStyle = `hsl(${(b * 360) / BUCKETS},85%,60%)`;
+    wctx.lineWidth = 1.3;
+    wctx.beginPath();
+    for (let i = 0; i < sim.N; i++) {
+      let a = sim.th[i] % (2 * Math.PI); if (a < 0) a += 2 * Math.PI;
+      if (Math.floor((a / (2 * Math.PI)) * BUCKETS) % BUCKETS !== b) continue;
+      const px = sim.x[i] * s, py = W - sim.y[i] * s;
+      if (dots) { wctx.rect(px - sz / 2, py - sz / 2, sz, sz); continue; }
+      const c = Math.cos(sim.th[i]), sn = Math.sin(sim.th[i]);
+      const tx = px + c * len / 2, ty = py - sn * len / 2;
+      wctx.moveTo(px - c * len / 2, py + sn * len / 2); wctx.lineTo(tx, ty);
+      wctx.moveTo(tx, ty); wctx.lineTo(tx - c * 0.45 * len + sn * 0.3 * len, ty + sn * 0.45 * len + c * 0.3 * len);
+      wctx.moveTo(tx, ty); wctx.lineTo(tx - c * 0.45 * len - sn * 0.3 * len, ty + sn * 0.45 * len - c * 0.3 * len);
+    }
+    if (dots) wctx.fill(); else wctx.stroke();
+  }
+}
+
+function axes(ctx, W, H, pad, xlabel) {
+  ctx.fillStyle = "#0a0c10"; ctx.fillRect(0, 0, W, H);
+  ctx.strokeStyle = "#2a2f3a"; ctx.lineWidth = 1; ctx.beginPath();
+  for (const v of [0, 0.25, 0.5, 0.75, 1]) { const y = H - pad - v * (H - 2 * pad); ctx.moveTo(pad + 10, y); ctx.lineTo(W - 6, y); }
+  ctx.stroke();
+  ctx.fillStyle = "#9aa3b2"; ctx.font = "14px system-ui";
+  for (const v of [0, 0.25, 0.5, 0.75, 1]) ctx.fillText(v.toFixed(2), 2, H - pad - v * (H - 2 * pad) + 5);
+  ctx.fillText(xlabel, W - 150, H - 6);
+}
+
+function drawTrace() {
+  const W = trace.width, H = trace.height, pad = 26, x0 = pad + 10;
+  axes(tctx, W, H, pad, `last ${HIST} steps →`);
+  if (hist.length < 2) return;
+  const n = hist.length, X = i => x0 + (i / (HIST - 1)) * (W - x0 - 6), Y = v => H - pad - v * (H - 2 * pad);
+  tctx.strokeStyle = "#7cc4ff"; tctx.lineWidth = 1.2; tctx.beginPath();
+  hist.forEach((v, i) => i ? tctx.lineTo(X(i), Y(v)) : tctx.moveTo(X(i), Y(v))); tctx.stroke();
+  // moving average
+  const w = 50; tctx.strokeStyle = "#ffb86b"; tctx.lineWidth = 2.5; tctx.beginPath();
+  let s = 0;
+  for (let i = 0; i < n; i++) { s += hist[i]; if (i >= w) s -= hist[i - w];
+    const m = s / Math.min(i + 1, w); i ? tctx.lineTo(X(i), Y(m)) : tctx.moveTo(X(i), Y(m)); }
+  tctx.stroke();
+}
+
+const HIST = 1000;  // steps shown in the φ(t) plot
+let frame = 0;
+function loop() {
+  if (running) {
+    for (let k = 0; k < P.spf; k++) {
+      sim.step(); const p = sim.phi();
+      mom.add(p); hist.push(p); if (hist.length > HIST) hist.shift();
+    }
+  }
+  drawWorld();
+  if (frame++ % 3 === 0) {
+    drawTrace();
+    $("phi").textContent = sim.phi().toFixed(3);
+    if (mom.n > 1) { $("phim").textContent = mom.mean.toFixed(3); $("chi").textContent = mom.chi(sim.L).toFixed(2); $("G").textContent = mom.G.toFixed(3); }
+    $("Lval").textContent = sim.L.toFixed(1); $("tval").textContent = sim.t;
+  }
+  requestAnimationFrame(loop);
+}
+newSim(); loop();
+</script>
+</body>
+</html>
